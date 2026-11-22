@@ -751,3 +751,72 @@ a / b
 
 
 
+
+
+
+
+
+
+
+## Extra registration-fee revenue from DC's weight-based passenger fees
+## (Oct 1, 2023 schedule; revised Mar 30, 2026). Static: assumes no one re-registers elsewhere in response.
+
+
+stock_total <- 279000   # DC-registered passenger vehicles (Cheh's office, 2022); 288880 = Rmd base
+ao_min_curb <- 5000     # "All Others" rows count as passenger only at curb >= this (drops taxis, police, fleet vans)
+
+fees <- tribble(        # annual fee by class: before Oct 2023 | Oct 1, 2023 | Mar 30, 2026
+  ~class, ~old, ~fy24, ~fy26,
+  "I",      72,    72,    70,
+  "II",    115,   175,   175,
+  "III",   155,   250,   300,   # 5,000-5,999 lb (old law: one $155 class for 5,000+)
+  "IV",    155,   500,   550)   # 6,000+ lb (ignores the +$75/1,000 lb above 10,000)
+ev_new_fee <- c(old = 36, fy24 = 36, fy26 = 40)   # new EV, first two years; from Oct 2023 only battery EVs under 5,000 lb
+if (!"hybrid" %in% names(dmv_w)) dmv_w$hybrid <- FALSE  # old law also gave new hybrids $36; add a flag if you have one
+
+# DMV labels Class I-III by shipping weight (EVs before their deduction); 6,000+ lb passenger
+# vehicles sit in "All Others" with trucks, buses, taxis and fleet vehicles, so use curb weight there.
+cars <- dmv_w |>
+  filter(any(!is.na(curb_lb)), .by = make_clean) |>            # makes in the EPA lists
+  mutate(ev = coalesce(ev, FALSE), hybrid = coalesce(hybrid, FALSE),   # ev must be battery-electric only
+         class = case_when(weight_class != "All Others" ~ str_remove(weight_class, "Class "),
+                           curb_lb >= 6000              ~ "IV",
+                           curb_lb >= ao_min_curb       ~ "III"),
+         # From Oct 2023, an EV under 5,000 lb subtracts 1,000 lb: Class II under 4,500 lb becomes Class I
+         class_new = if_else(ev & class == "II" & coalesce(curb_lb, Inf) < 4500, "I", class)) |>
+  filter(!is.na(class))
+
+retention <- 1 - sum(cars$n[cars$year == 2025]) / stock_total  # share still registered a year later
+
+# Registered fleet in calendar year t: survive each cohort, scale to stock_total
+fleet <- function(t) cars |>
+  filter(year <= t) |>
+  mutate(w      = n * retention^(t - year),
+         w      = w * stock_total / sum(w),
+         is_new = model_year >= year & t - year <= 1,            # bought new, in its first two years
+         new_ev = is_new & ev)
+
+extra <- function(t, sched) fleet(t) |>
+  mutate(old   = if_else(is_new & (ev | hybrid), ev_new_fee[["old"]], fees$old[match(class, fees$class)]),
+         new   = if_else(new_ev & class %in% c("I", "II"), ev_new_fee[[sched]],
+                         fees[[sched]][match(class_new, fees$class)]),
+         group = case_when(is_new & (ev | hybrid) ~ "New EV/hybrid, first 2 yrs",
+                           class != class_new   ~ "EV deduction (II to I)",
+                           .default = paste("Class", class))) |>
+  summarise(vehicles = sum(w), per_vehicle = sum(w * (new - old)) / sum(w),
+            extra_M = sum(w * (new - old)) / 1e6, .by = group) |>
+  arrange(group)
+
+# By class, at each schedule (2025 fleet)
+extra(2025, "fy24") |> mutate(across(where(is.numeric), \(x) round(x, 2)))
+extra(2025, "fy26") |> mutate(across(where(is.numeric), \(x) round(x, 2)))
+
+# By fiscal year. FY2026 = 180 days at the 2023 fees + 185 at the 2026 fees; FY2027 = full year at 2026 fees.
+yr <- \(t, s) sum(extra(t, s)$extra_M)
+tibble(fiscal_year = c("FY2024", "FY2025", "FY2026", "FY2027 (proj.)"),
+       extra_M = c(yr(2024, "fy24"), yr(2025, "fy24"),
+                   180/365 * yr(2025, "fy24") + 185/365 * yr(2025, "fy26"), yr(2025, "fy26"))) |>
+  mutate(cumulative_M = cumsum(extra_M), across(where(is.numeric), \(x) round(x, 1)))
+
+# Check against Cheh's office (2022): ~13,750 passenger vehicles over 5,000 lb
+fleet(2022) |> summarise(over_5000 = sum(w[class %in% c("III", "IV")]), at_6000 = sum(w[class == "IV"])) |> round()
