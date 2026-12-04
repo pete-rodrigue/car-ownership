@@ -166,6 +166,12 @@ hh <- pums |>
                           c("No vehicle", "1 vehicle", "2 vehicles", "3+"))) |>
   filter(!is.na(veh), !is.na(inc))
 
+
+hh |>
+  filter(inc_grp %in% c("<$25k", "$25–50k", "$50–75k")) |>
+  count(veh_grp, wt = WGTP) |>
+  mutate(veh_grp = forcats::fct_rev(veh_grp))                 
+
 avg <- hh |>
   group_by(inc_grp) |>
   summarise(avg = weighted.mean(veh, WGTP)) |>
