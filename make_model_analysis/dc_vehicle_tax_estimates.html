@@ -11,7 +11,7 @@
 
 
 
-<title>DC vehicle taxes: a 5% value tax over $40k, a length surcharge, and a hood-height surcharge</title>
+<title>DC vehicle taxes: a hood-height surcharge</title>
 
 <script>// Pandoc 2.9 adds attributes on both header and div. We remove the former (to
 // be compatible with the behavior of Pandoc < 2.8).
@@ -348,8 +348,8 @@ display: none;
 
 
 
-<h1 class="title toc-ignore">DC vehicle taxes: a 5% value tax over $40k,
-a length surcharge, and a hood-height surcharge</h1>
+<h1 class="title toc-ignore">DC vehicle taxes: a hood-height
+surcharge</h1>
 
 </div>
 
@@ -364,107 +364,57 @@ library(stringr)</code></pre>
 options(scipen = 999, width = 110, pillar.sigfig = 6)
 
 dmv_file  &lt;- &quot;dmv_data_cleaned.csv&quot;  # cleaned DMV new-registration data
-len_file  &lt;- &quot;vehicle_lengths.csv&quot;   # lengths of nameplates longer than a Camry (built for this note)
-hood_file &lt;- &quot;hood_heights_v4.xlsx&quot;  # hood leading-edge heights, 195 nameplates (carsized.com photos)
+len_file  &lt;- &quot;vehicle_lengths.csv&quot;   # used here only for vehicle types (segments) of vehicles longer than a Camry
+hood_file &lt;- &quot;hood_heights.xlsx&quot;  # hood leading-edge heights, 195 nameplates (carsized.com photos)
 
 # ---- Fleet: which vehicles a DC tax reaches (edit these, then re-knit) ------
 dmv_registered  &lt;- 300000           # vehicles registered with DC DMV, all owners and types (DMV FY2025 report)
 dmv_residential &lt;- 118907           # of those, registered at residential addresses, Jan 2026 (DMV FOIA)
 acs_vehicles    &lt;- 279262           # vehicles DC households keep at home, wherever registered (ACS 2020-24, B25046)
-oos_share       &lt;- 1 - 4500 / 6481  # share of household vehicles on out-of-state plates (ANC 1C: DMV FOIA vs. ACS)
+oos_share       &lt;- .2               # share of household vehicles on out-of-state plates 
 enforce         &lt;- 0                # share of those moved onto DC plates (0 = today; 1 = all of them)
 
-# ---- Part 1: value tax settings -------------------------------------------
-rate      &lt;- 0.05                    # value tax rate
-threshold &lt;- 40000                   # value tax applies to value above this
-spread    &lt;- 0.30                    # log-sd of prices within a brand
+# Passenger-vehicle brands kept (the brands priced in the earlier value-tax version, so results match it)
+brands_kept &lt;- c(&quot;ACURA&quot;, &quot;AUDI&quot;, &quot;BMW&quot;, &quot;BUICK&quot;, &quot;CADILLAC&quot;, &quot;CHEVROLET&quot;, &quot;CHRYSLER&quot;, &quot;DODGE&quot;, &quot;FORD&quot;,
+                 &quot;GENESIS&quot;, &quot;GMC&quot;, &quot;HONDA&quot;, &quot;HYUNDAI&quot;, &quot;INFINITI&quot;, &quot;JEEP&quot;, &quot;KIA&quot;, &quot;LAND ROVER&quot;, &quot;LEXUS&quot;,
+                 &quot;LINCOLN&quot;, &quot;MAZDA&quot;, &quot;MERCEDESBENZ&quot;, &quot;MINI&quot;, &quot;MITSUBISHI&quot;, &quot;NISSAN&quot;, &quot;PORSCHE&quot;, &quot;RAM&quot;,
+                 &quot;SUBARU&quot;, &quot;TESLA&quot;, &quot;TOYOTA&quot;, &quot;VOLKSWAGEN&quot;, &quot;VOLVO&quot;, &quot;JAGUAR&quot;, &quot;ALFA ROMEO&quot;, &quot;MASERATI&quot;,
+                 &quot;POLESTAR&quot;, &quot;LUCID&quot;, &quot;RIVIAN&quot;, &quot;FIAT&quot;, &quot;SMART&quot;, &quot;ASTONMARTIN&quot;, &quot;FERRARI&quot;, &quot;BENTLEY&quot;,
+                 &quot;LAMBORGHINI&quot;, &quot;ROLLSROYCE&quot;, &quot;ROLLS ROYCE&quot;, &quot;MCLAREN&quot;, &quot;MERCURY&quot;, &quot;PONTIAC&quot;, &quot;SATURN&quot;,
+                 &quot;SAAB&quot;, &quot;OLDSMOBILE&quot;, &quot;HUMMER&quot;, &quot;SCION&quot;, &quot;ISUZU&quot;, &quot;PLYMOUTH&quot;)
 
-# ---- Part 2: length surcharge settings (edit these, then re-knit) ----------
-fee_at_esv &lt;- 300          # annual fee ($) for a vehicle as long as a 2025 Escalade ESV
-curve      &lt;- 1            # 1 = fee rises linearly with length; 2 = quadratic
-fee_cap    &lt;- fee_at_esv   # top fee ($) in the &quot;capped&quot; results; or type a dollar amount
-L_camry    &lt;- 193.5        # fee starts above this length (in.): 2025 Toyota Camry
-L_esv      &lt;- 227.0        # fee reaches fee_at_esv at this length (in.): 2025 Escalade ESV
-commercial_types &lt;- c(&quot;Van&quot;, &quot;Heavy-duty pickup&quot;)  # vehicle types exempted as &quot;commercial&quot;
-ext_share  &lt;- 1/3          # share of lumped SUVs that are the long version (ESV, Expedition MAX, ...)
-
-# ---- Part 3: hood-height surcharge settings (edit these, then re-knit) -----
-hood_fee_at_esv &lt;- 300               # annual fee ($) at the hood height of a Cadillac Escalade ESV
-hood_curve      &lt;- 1                 # 1 = fee rises linearly with hood height; 2 = quadratic
-hood_fee_cap    &lt;- hood_fee_at_esv   # top fee ($) in the &quot;capped&quot; results; or type a dollar amount
-H_low           &lt;- 35                # fee starts above this hood height (in.)
-H_high          &lt;- 45                # fee reaches hood_fee_at_esv here (in.): Cadillac Escalade, from hood_file
-H_hd_pickup     &lt;- 55                # assumed hood height (in.) of heavy-duty pickups, which weren&#39;t measured</code></pre>
-<div id="part-1.-a-5-tax-on-vehicle-value-over-40000" class="section level1">
-<h1>Part 1. A 5% tax on vehicle value over $40,000</h1>
-<div id="prices-when-new" class="section level2">
-<h2>1. Prices when new</h2>
-<p>Kelley Blue Book average transaction prices by brand, October 2026.
-Brands not in the KBB table get rough guesses.</p>
-<pre class="r"><code>atp &lt;- c(ACURA = 50320, AUDI = 64403, BMW = 73149, BUICK = 37400, CADILLAC = 90101,
-         CHEVROLET = 51058, CHRYSLER = 49959, DODGE = 53475, FORD = 61565, GENESIS = 64316,
-         GMC = 65607, HONDA = 38198, HYUNDAI = 38320, INFINITI = 69865, JEEP = 53592,
-         KIA = 39260, `LAND ROVER` = 102826, LEXUS = 63899, LINCOLN = 78132, MAZDA = 37082,
-         MERCEDESBENZ = 71086, MINI = 41075, MITSUBISHI = 33579, NISSAN = 37578,
-         PORSCHE = 125270, RAM = 69850, SUBARU = 37429, TESLA = 54194, TOYOTA = 44168,
-         VOLKSWAGEN = 40185, VOLVO = 61588)
-guesses &lt;- c(JAGUAR = 70000, `ALFA ROMEO` = 50000, MASERATI = 100000, POLESTAR = 60000,
-             LUCID = 90000, RIVIAN = 85000, FIAT = 30000, SMART = 25000, ASTONMARTIN = 250000,
-             FERRARI = 250000, BENTLEY = 250000, LAMBORGHINI = 250000, ROLLSROYCE = 250000,
-             `ROLLS ROYCE` = 250000, MCLAREN = 250000, MERCURY = 30000, PONTIAC = 30000,
-             SATURN = 30000, SAAB = 35000, OLDSMOBILE = 30000, HUMMER = 60000, SCION = 25000,
-             ISUZU = 35000, PLYMOUTH = 25000)
-price_new &lt;- c(atp, guesses)
-
-# Industry average new price by model year (approximate), used to scale older cars back.
-# Anchors: KBB put the 2018 average near $36,000 and October 2026 at $51,109.
-atp_year &lt;- c(`2015` = 33500, `2016` = 34500, `2017` = 35500, `2018` = 36500, `2019` = 37800,
-              `2020` = 40000, `2021` = 45000, `2022` = 48500, `2023` = 48500, `2024` = 48500,
-              `2025` = 49800, `2026` = 51109)</code></pre>
-</div>
-<div id="which-vehicles-a-dc-tax-reaches" class="section level2">
-<h2>2. Which vehicles a DC tax reaches</h2>
-<p>An annual tax collected by the DMV reaches only vehicles registered
-in DC. That is a different group from the vehicles DC households
-own:</p>
-<ul>
-<li><strong>Out-of-state plates.</strong> Many residents keep vehicles
-registered in Maryland, Virginia or elsewhere, some legally with a
-reciprocity permit (students, military, congressional staff, diplomats).
-In ANC 1C the DMV lists about 4,500 registered vehicles, while the ACS
-counts 6,481 kept by households, so about 31% are on other states’
-plates. These pay nothing unless enforcement moves them onto DC plates
-(<code>enforce</code>).</li>
-<li><strong>Non-residential registrations.</strong> DC registrations
-also include vehicles registered to businesses and other non-residential
-addresses, which the ACS doesn’t count. The DMV reports about 300,000
-registered vehicles, but only 118,907 at residential addresses.</li>
-</ul>
-<p>The first-registration counts used throughout include non-residential
-registrations (they include school buses and heavy trucks, for example),
-so the fleet they feed has to as well. The taxable fleet is therefore
-the DMV’s registered total, cut to the Class I–III vehicles from the
-brands kept here, plus any out-of-state household vehicles that
-enforcement brings in.</p>
-<p>The DMV file counts vehicles <em>first registered</em> in DC each
-year. Assuming a constant share stays registered each year, that share
-is 1 − (2025 registrations ÷ registered fleet).</p>
+# ---- Hood-height surcharge settings (edit these, then re-knit) -------------
+hood_fee_at_esv  &lt;- 300               # annual fee ($) at the hood height of a Cadillac Escalade ESV
+hood_curve       &lt;- 1                 # 1 = fee rises linearly with hood height; 2 = quadratic
+hood_fee_cap     &lt;- hood_fee_at_esv   # top fee ($) in the &quot;capped&quot; results; or type a dollar amount
+H_low            &lt;- 35                # fee starts above this hood height (in.)
+H_high           &lt;- 45                # fee reaches hood_fee_at_esv here (in.): Cadillac Escalade, from hood_file
+H_hd_pickup      &lt;- 55                # assumed hood height (in.) of heavy-duty pickups, which weren&#39;t measured
+commercial_types &lt;- c(&quot;Van&quot;, &quot;Heavy-duty pickup&quot;)  # vehicle types exempted as &quot;commercial&quot;</code></pre>
+<p>The surcharge is $0 for a vehicle whose hood is no higher than 35 in.
+Above that it rises in a straight line, reaching $300 at 45 in. and
+continuing upward beyond it. The “capped” results stop it at $300. All
+settings are in the <code>setup</code> chunk.</p>
+<p>Hood height is the “hood leading edge”: where a 1-meter straight
+edge, tilted 50° from vertical with its lower end 60 cm off the ground,
+first touches the front of the vehicle (the Euro NCAP / UN GTR 9
+definition). The <a href="https://www.iihs.org/news/detail/vehicles-with-higher-more-vertical-front-ends-pose-greater-risk-to-pedestrians">IIHS</a>
+found that vehicles with a hood leading edge more than 40 in. off the
+ground were 45-50% more likely to kill a pedestrian in a crash than
+vehicles with a hood 30 in. or lower and a sloped front.</p>
 <pre class="r"><code>all_regs &lt;- read_csv(dmv_file, show_col_types = FALSE)
 dmv &lt;- all_regs |&gt;
   filter(weight_class %in% c(&quot;Class I&quot;, &quot;Class II&quot;, &quot;Class III&quot;),
-         make_clean %in% names(price_new))
+         make_clean %in% brands_kept)
 
 # Share of registrations that are Class I-III vehicles from the brands kept (2019-25 first registrations)
 kept_share   &lt;- sum(dmv$n[dmv$year &gt;= 2019]) / sum(all_regs$n[all_regs$year &gt;= 2019])
 stock_now    &lt;- dmv_registered * kept_share           # taxable today
 oos_vehicles &lt;- acs_vehicles * oos_share              # household vehicles on out-of-state plates
-stock        &lt;- stock_now + enforce * oos_vehicles    # taxable fleet used in every part below
+stock        &lt;- stock_now + enforce * oos_vehicles    # taxable fleet used below
 
 inflow_2025 &lt;- sum(dmv$n[dmv$year == 2025])
-retention   &lt;- 1 - inflow_2025 / stock_now
-
-# Vehicles brought in by enforcement are assumed to look like the DC-registered fleet
-dmv &lt;- dmv |&gt; mutate(still_here = n * retention^(2025 - year) * stock / stock_now)
+new25       &lt;- filter(dmv, year == 2025)
 
 tibble(fleet    = c(&quot;Kept by DC households, wherever registered (ACS)&quot;,
                     &quot;Registered with DC DMV, all owners and types&quot;,
@@ -480,345 +430,21 @@ tibble(fleet    = c(&quot;Kept by DC households, wherever registered (ACS)&quot;
 ## 2 &quot;Registered with DC DMV, all owners and types&quot;              300000
 ## 3 &quot;  Class I-III, brands kept here: taxable today&quot;            288880
 ## 4 &quot;  Registered at residential addresses (DMV FOIA)&quot;          118907
-## 5 &quot;Household vehicles on out-of-state plates (ANC 1C rate)&quot;    85360
+## 5 &quot;Household vehicles on out-of-state plates (ANC 1C rate)&quot;    55852
 ## 6 &quot;Taxable fleet used below&quot;                                  288880</code></pre>
-<pre class="r"><code>c(kept_share = round(kept_share, 3), inflow_2025 = inflow_2025, retention = round(retention, 3),
-  avg_years_registered = round(stock_now / inflow_2025, 1), modeled_stock = round(sum(dmv$still_here)))</code></pre>
-<pre><code>##           kept_share          inflow_2025            retention avg_years_registered        modeled_stock 
-##                0.963            53406.000                0.815                5.400           289969.000</code></pre>
-<p>The inflow fits the registered total better than the residential
+<pre class="r"><code>c(kept_share = round(kept_share, 3), inflow_2025 = inflow_2025,
+  avg_years_registered = round(stock_now / inflow_2025, 1))</code></pre>
+<pre><code>##           kept_share          inflow_2025 avg_years_registered 
+##                0.963            53406.000                5.400</code></pre>
+<p>The DMV file counts vehicles <em>first registered</em> in DC each
+year. That inflow fits the registered total better than the residential
 count. Against the registered total, a vehicle stays registered about
 5.4 years on average. If the taxable fleet were only the 118,907
 residential registrations, the 2025 first registrations alone would
 replace 47% of it in a year, an average registration of about 2.1 years.
-Section 11 shows the totals under each fleet count.</p>
-</div>
-<div id="value-today" class="section level2">
-<h2>3. Value today</h2>
-<p>Depreciation follows Kelley Blue Book’s average rates for years 1–5
-(16%, 12%, 11%, 9%, 7%), then 7% a year after that.</p>
-<pre class="r"><code>dep_rates  &lt;- c(0.16, 0.12, 0.11, 0.09, rep(0.07, 150))  # long enough for 1920s cars
-dep_factor &lt;- c(1, cumprod(1 - dep_rates))   # share of value left at age 0, 1, 2, ...
-
-scale_to_year &lt;- function(my) {
-  ifelse(my &lt; 2015, 33500 / 51109 * 0.97^(2015 - my),
-         atp_year[as.character(pmin(pmax(my, 2015), 2026))] / 51109)
-}
-
-dmv &lt;- dmv |&gt;
-  mutate(age   = pmax(2025 - model_year, 0),
-         value = unname(price_new[make_clean]) * scale_to_year(model_year) * dep_factor[age + 1])</code></pre>
-</div>
-<div id="tax-per-car" class="section level2">
-<h2>4. Tax per car</h2>
-<p>Prices vary within a brand (a “Toyota” can be a $25k Corolla or a
-$75k Sequoia), so each brand-year’s value is treated as the average of a
-lognormal distribution. The expected tax is then 5% of the expected
-amount above $40k.</p>
-<pre class="r"><code>expected_excess &lt;- function(mu, k = threshold, s = spread) {
-  d1 &lt;- (log(mu / k) + s^2 / 2) / s
-  mu * pnorm(d1) - k * pnorm(d1 - s)
-}
-share_over &lt;- function(mu, k = threshold, s = spread) pnorm((log(mu / k) + s^2 / 2) / s - s)
-
-dmv &lt;- dmv |&gt;
-  mutate(tax     = rate * expected_excess(value),
-         p_taxed = share_over(value))</code></pre>
-</div>
-<div id="results" class="section level2">
-<h2>Results</h2>
-<pre class="r"><code>total &lt;- dmv |&gt; summarise(cars          = sum(still_here),
-                          cars_taxed    = sum(still_here * p_taxed),
-                          revenue_M     = sum(still_here * tax) / 1e6,
-                          avg_tax_taxed = sum(still_here * tax) / sum(still_here * p_taxed))
-round(total, 1)</code></pre>
-<pre><code>## # A tibble: 1 × 4
-##      cars cars_taxed revenue_M avg_tax_taxed
-##     &lt;dbl&gt;      &lt;dbl&gt;     &lt;dbl&gt;         &lt;dbl&gt;
-## 1 289969.    27215.3      22.2           817</code></pre>
-<pre class="r"><code>dmv |&gt;
-  mutate(age_group = cut(age, c(-1, 0, 2, 5, 9, Inf),
-                         labels = c(&quot;New&quot;, &quot;1-2&quot;, &quot;3-5&quot;, &quot;6-9&quot;, &quot;10+&quot;))) |&gt;
-  group_by(age_group) |&gt;
-  summarise(cars       = round(sum(still_here)),
-            cars_taxed = round(sum(still_here * p_taxed)),
-            revenue_M  = round(sum(still_here * tax) / 1e6, 1))</code></pre>
-<pre><code>## # A tibble: 5 × 4
-##   age_group   cars cars_taxed revenue_M
-##   &lt;fct&gt;      &lt;dbl&gt;      &lt;dbl&gt;     &lt;dbl&gt;
-## 1 New        15302       9146       9.7
-## 2 1-2        30575      10879       8.6
-## 3 3-5        49468       6081       3.5
-## 4 6-9        73905       1040       0.5
-## 5 10+       120719         69       0</code></pre>
-</div>
-<div id="sensitivity" class="section level2">
-<h2>Sensitivity</h2>
-<pre class="r"><code>run &lt;- function(s = spread, scale_back = TRUE) {
-  v &lt;- unname(price_new[dmv$make_clean]) * dep_factor[dmv$age + 1] *
-       (if (scale_back) scale_to_year(dmv$model_year) else 1)
-  ex &lt;- if (s == 0) pmax(v - threshold, 0) else expected_excess(v, s = s)
-  round(sum(dmv$still_here * rate * ex) / 1e6, 1)
-}
-
-tibble(variant   = c(&quot;Brand averages only (no spread)&quot;, &quot;Central (spread 0.3)&quot;,
-                     &quot;Wider spread (0.4)&quot;, &quot;Today&#39;s prices for all model years&quot;),
-       revenue_M = c(run(s = 0), run(), run(s = 0.4), run(scale_back = FALSE)))</code></pre>
-<pre><code>## # A tibble: 4 × 2
-##   variant                            revenue_M
-##   &lt;chr&gt;                                  &lt;dbl&gt;
-## 1 Brand averages only (no spread)         15.5
-## 2 Central (spread 0.3)                    22.2
-## 3 Wider spread (0.4)                      27  
-## 4 Today&#39;s prices for all model years      29.5</code></pre>
-</div>
-</div>
-<div id="part-2.-an-annual-length-surcharge" class="section level1">
-<h1>Part 2. An annual length surcharge</h1>
-<p>The surcharge is $0 for a vehicle no longer than a 2025 Toyota Camry
-(193.5 in.). Above that it rises in a straight line, reaching $300 at
-the length of a 2025 Cadillac Escalade ESV (227 in.) and continuing
-upward beyond it. The “capped” results stop it at $300. All of these
-settings live in the <code>setup</code> chunk at the top.</p>
-<div id="the-schedule" class="section level2">
-<h2>5. The schedule</h2>
-<pre class="r"><code>surcharge &lt;- function(len, cap = Inf) {
-  pmin(fee_at_esv * (pmax(len - L_camry, 0) / (L_esv - L_camry))^curve, cap)
-}
-
-tribble(~vehicle,                           ~length_in,
-        &quot;Toyota Camry (2025)&quot;,              193.5,
-        &quot;Toyota Highlander (2020+)&quot;,        194.9,
-        &quot;Ford Explorer (2020+)&quot;,            198.8,
-        &quot;Toyota Sienna (2021+)&quot;,            203.7,
-        &quot;Chevrolet Tahoe (2021+)&quot;,          210.7,
-        &quot;Toyota Tacoma Double Cab (2024+)&quot;, 213.0,
-        &quot;Chevrolet Suburban (2021+)&quot;,       225.7,
-        &quot;Cadillac Escalade ESV (2021+)&quot;,    227.0,
-        &quot;Ford F-150 SuperCrew, 5.5 ft box&quot;, 231.7,
-        &quot;Ram ProMaster, 159 in. wheelbase&quot;, 236.2,
-        &quot;Ford Transit, extended length&quot;,    263.9) |&gt;
-  mutate(uncapped = round(surcharge(length_in)),
-         capped   = round(surcharge(length_in, cap = fee_cap)))</code></pre>
-<pre><code>## # A tibble: 11 × 4
-##    vehicle                          length_in uncapped capped
-##    &lt;chr&gt;                                &lt;dbl&gt;    &lt;dbl&gt;  &lt;dbl&gt;
-##  1 Toyota Camry (2025)                  193.5        0      0
-##  2 Toyota Highlander (2020+)            194.9       13     13
-##  3 Ford Explorer (2020+)                198.8       47     47
-##  4 Toyota Sienna (2021+)                203.7       91     91
-##  5 Chevrolet Tahoe (2021+)              210.7      154    154
-##  6 Toyota Tacoma Double Cab (2024+)     213        175    175
-##  7 Chevrolet Suburban (2021+)           225.7      288    288
-##  8 Cadillac Escalade ESV (2021+)        227        300    300
-##  9 Ford F-150 SuperCrew, 5.5 ft box     231.7      342    300
-## 10 Ram ProMaster, 159 in. wheelbase     236.2      382    300
-## 11 Ford Transit, extended length        263.9      630    300</code></pre>
-</div>
-<div id="vehicle-lengths" class="section level2">
-<h2>6. Vehicle lengths</h2>
-<p>The DMV file has make, model and model year, but not trim, cab or
-wheelbase. <code>vehicle_lengths.csv</code> gives an overall length, one
-row per generation, for every nameplate longer than a Camry among those
-with five or more 2025 registrations (97% of vehicles), plus rarer big
-trucks, vans and SUVs. Anything not listed is treated as Camry-length or
-shorter. Two simplifications:</p>
-<ul>
-<li><strong>Pickups and vans</strong> get their most common body (crew
-cab with short bed; 148-in. Transit; 159-in. ProMaster). Their shortest
-and longest bodies feed the sensitivity check.</li>
-<li><strong>Extended-length SUVs.</strong> The DMV lumps some SUVs with
-their extended versions: Escalade ESV, Expedition MAX, Navigator L,
-Wagoneer L, Grand Cherokee L and the long-wheelbase Range Rover.
-<code>ext_share</code> sets how many are the long version.</li>
-</ul>
-<p>Each <code>pattern</code> is a regular expression for the DMV
-<code>make_model</code> field. It also catches the six-letter
-truncations found in older records (“CHEVROLET SUBURB”).</p>
-<pre class="r"><code>lengths &lt;- read_csv(len_file, show_col_types = FALSE)
-
-lk &lt;- lengths |&gt;
-  mutate(make_model = map(pattern, \(p) str_subset(unique(dmv$make_model), p))) |&gt;
-  unnest(make_model)
-
-# Every pattern matches something, and no nameplate matches two different patterns
-stopifnot(all(lengths$pattern %in% lk$pattern),
-          !anyDuplicated(distinct(lk, pattern, make_model)$make_model))
-
-new25 &lt;- dmv |&gt; filter(year == 2025)
-
-# One row per DMV record x length row; `share` splits records between body lengths.
-# Vehicles in `exempt` types pay nothing.
-fee_rows &lt;- function(data = new25, cap = Inf, body = &quot;len&quot;, ext = ext_share, exempt = character(0)) {
-  sizes &lt;- lk |&gt;
-    mutate(share  = case_when(variant == &quot;ext&quot; ~ ext,
-                              variant == &quot;std&quot; ~ 1 - ext,
-                              .default = share),
-           length = coalesce(.data[[body]], len),
-           fee    = if_else(segment %in% exempt, 0, surcharge(length, cap))) |&gt;
-    select(make_model, my_from, my_to, segment, verified, share, length, fee)
-  inner_join(data, sizes, by = join_by(make_model, between(model_year, my_from, my_to)),
-             relationship = &quot;many-to-many&quot;)
-}</code></pre>
-</div>
-<div id="revenue" class="section level2">
-<h2>7. Revenue</h2>
-<p>Revenue scales the average surcharge among 2025 new registrations up
-to the 288,880 vehicles in the taxable fleet (section 2), assuming the
-fleet’s length mix matches the 2025 registrants’.</p>
-<p><strong>Commercial vehicles.</strong> The DMV file doesn’t say which
-vehicles carry commercial plates, so the “commercial exempt” rows exempt
-commercial-type vehicles instead: the types listed in
-<code>commercial_types</code>. By default that is full-size vans
-(Transit, ProMaster, Express/Savana, E-Series, Sprinter, Metris, NV) and
-heavy-duty pickups (F-250/350/450, Ram 2500/3500). This exempts some
-personal vans and misses business-owned F-150s and Silverados. Most
-heavy trucks and buses are already out of the analysis: the DMV puts
-them in its “All Others” weight class, which both parts leave out.</p>
-<pre class="r"><code>summarise_fees &lt;- function(r, data = new25) {
-  r |&gt; summarise(pct_charged     = 100 * sum(n * share * (fee &gt; 0)) / sum(data$n),
-                 fee_if_charged  = sum(n * share * fee) / sum(n * share * (fee &gt; 0)),
-                 fee_per_car     = sum(n * share * fee) / sum(data$n),
-                 rev_2025_cars_M = sum(n * share * fee) / 1e6,
-                 rev_fleet_M     = fee_per_car * stock / 1e6)
-}
-
-res &lt;- bind_rows(
-  &quot;All vehicles, uncapped&quot;      = summarise_fees(fee_rows()),
-  &quot;All vehicles, capped&quot;        = summarise_fees(fee_rows(cap = fee_cap)),
-  &quot;Commercial exempt, uncapped&quot; = summarise_fees(fee_rows(exempt = commercial_types)),
-  &quot;Commercial exempt, capped&quot;   = summarise_fees(fee_rows(cap = fee_cap, exempt = commercial_types)),
-  .id = &quot;version&quot;)
-res |&gt; mutate(across(where(is.numeric), \(x) round(x, 2)))</code></pre>
-<pre><code>## # A tibble: 4 × 6
-##   version                     pct_charged fee_if_charged fee_per_car rev_2025_cars_M rev_fleet_M
-##   &lt;chr&gt;                             &lt;dbl&gt;          &lt;dbl&gt;       &lt;dbl&gt;           &lt;dbl&gt;       &lt;dbl&gt;
-## 1 All vehicles, uncapped            20.73          88.77       18.4             0.98        5.32
-## 2 All vehicles, capped              20.73          84.13       17.44            0.93        5.04
-## 3 Commercial exempt, uncapped       19.8           77.4        15.32            0.82        4.43
-## 4 Commercial exempt, capped         19.8           75.18       14.88            0.79        4.3</code></pre>
-<p>About 21% of vehicles are long enough to pay anything. The median
-payer owes $53 a year (75th percentile $98, 90th percentile $274), and
-the average payer $89. Fleet-wide, the surcharge raises about
-<strong>$5.3 million a year uncapped, or $5 million with a $300
-cap</strong>. Exempting commercial-type vehicles brings that to $4.4
-million uncapped, or $4.3 million capped.</p>
-</div>
-<div id="who-pays" class="section level2">
-<h2>Who pays</h2>
-<p>Vehicles charged and revenue by type, scaled to the full fleet.
-<code>commercial</code> marks the types exempted in the “commercial
-exempt” rows.</p>
-<pre class="r"><code>by_segment &lt;- function(r) {
-  r |&gt; group_by(segment) |&gt;
-    summarise(cars_charged = sum(n * share * (fee &gt; 0)) / sum(new25$n) * stock,
-              revenue_M    = sum(n * share * fee) / sum(new25$n) * stock / 1e6)
-}
-
-left_join(by_segment(fee_rows()),
-          by_segment(fee_rows(cap = fee_cap)) |&gt; select(segment, revenue_capped_M = revenue_M),
-          by = &quot;segment&quot;) |&gt;
-  mutate(avg_fee_uncapped = 1e6 * revenue_M / cars_charged,
-         commercial       = segment %in% commercial_types) |&gt;
-  arrange(desc(revenue_M)) |&gt;
-  mutate(across(c(cars_charged, avg_fee_uncapped), round), across(starts_with(&quot;revenue&quot;), \(x) round(x, 2)))</code></pre>
-<pre><code>## # A tibble: 8 × 6
-##   segment             cars_charged revenue_M revenue_capped_M avg_fee_uncapped commercial
-##   &lt;chr&gt;                      &lt;dbl&gt;     &lt;dbl&gt;            &lt;dbl&gt;            &lt;dbl&gt; &lt;lgl&gt;     
-## 1 Full-size pickup            4095      1.33             1.2               324 FALSE     
-## 2 Other SUV/crossover        25326      1.02             1.02               40 FALSE     
-## 3 Van                         2564      0.83             0.7               323 TRUE      
-## 4 Full-size SUV               3375      0.54             0.54              161 FALSE     
-## 5 Minivan                     6118      0.53             0.53               86 FALSE     
-## 6 Car                        14632      0.52             0.52               36 FALSE     
-## 7 Midsize pickup              3648      0.49             0.49              133 FALSE     
-## 8 Heavy-duty pickup            130      0.06             0.04              473 TRUE</code></pre>
-</div>
-<div id="sensitivity-1" class="section level2">
-<h2>Sensitivity</h2>
-<p>Fleet revenue in $ millions.</p>
-<pre class="r"><code>run_len &lt;- function(...) {
-  r &lt;- fee_rows(...)
-  round(sum(r$n * r$share * r$fee) / sum(new25$n) * stock / 1e6, 2)
-}
-
-variants &lt;- list(&quot;Central&quot;                         = list(),
-                 &quot;Pickups and vans: shortest body&quot; = list(body = &quot;len_short&quot;),
-                 &quot;Pickups and vans: longest body&quot;  = list(body = &quot;len_long&quot;),
-                 &quot;No extended-length SUVs&quot;         = list(ext = 0),
-                 &quot;Two-thirds extended-length SUVs&quot; = list(ext = 2/3))
-
-imap(variants, \(args, name) tibble(
-  variant                    = name,
-  uncapped_M                 = do.call(run_len, args),
-  capped_M                   = do.call(run_len, c(args, cap = fee_cap)),
-  uncapped_comm_exempt_M     = do.call(run_len, c(args, list(exempt = commercial_types))),
-  capped_comm_exempt_M       = do.call(run_len, c(args, list(cap = fee_cap, exempt = commercial_types))))) |&gt;
-  list_rbind()</code></pre>
-<pre><code>## # A tibble: 5 × 5
-##   variant                         uncapped_M capped_M uncapped_comm_exempt_M capped_comm_exempt_M
-##   &lt;chr&gt;                                &lt;dbl&gt;    &lt;dbl&gt;                  &lt;dbl&gt;                &lt;dbl&gt;
-## 1 Central                               5.32     5.04                   4.43                 4.3 
-## 2 Pickups and vans: shortest body       4.61     4.54                   3.95                 3.92
-## 3 Pickups and vans: longest body        6.29     5.26                   4.9                  4.47
-## 4 No extended-length SUVs               5.22     4.94                   4.33                 4.2 
-## 5 Two-thirds extended-length SUVs       5.41     5.13                   4.52                 4.4</code></pre>
-</div>
-<div id="is-2025-a-typical-year" class="section level2">
-<h2>Is 2025 a typical year?</h2>
-<p>Average surcharge per newly registered vehicle by registration year.
-Earlier files abbreviate more model names, so a few long vehicles go
-unmatched and older years read slightly low.</p>
-<pre class="r"><code>map(2019:2025, \(yr) {
-  d &lt;- filter(dmv, year == yr)
-  tibble(year     = yr,
-         uncapped = sum(with(fee_rows(d), n * share * fee)) / sum(d$n),
-         capped   = sum(with(fee_rows(d, cap = fee_cap), n * share * fee)) / sum(d$n))
-}) |&gt;
-  list_rbind() |&gt;
-  mutate(across(c(uncapped, capped), \(x) round(x, 2)))</code></pre>
-<pre><code>## # A tibble: 7 × 3
-##    year uncapped capped
-##   &lt;int&gt;    &lt;dbl&gt;  &lt;dbl&gt;
-## 1  2019    18.46  17.49
-## 2  2020    18.14  17.26
-## 3  2021    18.01  17.1 
-## 4  2022    18.05  17.22
-## 5  2023    17.38  16.62
-## 6  2024    17.8   16.91
-## 7  2025    18.4   17.44</code></pre>
-</div>
-<div id="caveats" class="section level2">
-<h2>Caveats</h2>
-<ul>
-<li>The estimate is static: it ignores any shift toward shorter
-vehicles.</li>
-<li>“Commercial” is a proxy based on vehicle type, not registration type
-(see section 7).</li>
-<li>Scaling 2025 registrations up to the fleet assumes the fleet’s
-length mix matches recent registrants’. The table above suggests that
-mix has been stable since 2019.</li>
-</ul>
-</div>
-</div>
-<div id="part-3.-an-annual-hood-height-surcharge" class="section level1">
-<h1>Part 3. An annual hood-height surcharge</h1>
-<p>This works like the length surcharge, with hood height in place of
-length. The surcharge is $0 for a vehicle whose hood is no higher than
-35 in. Above that it rises in a straight line, reaching $300 at 45 in.
-and continuing upward beyond it. The “capped” results stop it at $300.
-It uses the same 2025 registrations, the same fleet scaling and the same
-commercial-type exemption as Part 2. The settings are in the
-<code>setup</code> chunk.</p>
-<p>Hood height is the “hood leading edge”: where a 1-meter straight
-edge, tilted 50° from vertical with its lower end 60 cm off the ground,
-first touches the front of the vehicle (the Euro NCAP / UN GTR 9
-definition). The <a href="https://www.iihs.org/news/detail/vehicles-with-higher-more-vertical-front-ends-pose-greater-risk-to-pedestrians">IIHS</a>
-found that vehicles with a hood leading edge more than 40 in. off the
-ground were 44–45% more likely to kill a pedestrian in a crash than
-vehicles with a hood 30 in. or lower and a sloped front.</p>
-<div id="the-schedule-1" class="section level2">
-<h2>8. The schedule</h2>
+Section 5 shows the totals under each fleet count.</p>
+<div id="the-schedule" class="section level1">
+<h1>The schedule</h1>
 <p>Heights below are from <code>hood_file</code>. <code>photo</code> is
 the carsized.com image measured, which shows the vehicle’s
 generation.</p>
@@ -861,15 +487,14 @@ hood |&gt;
 ## 13 FORD BRONCO                    50.2 ford-bronco-2021-suv                                   456    300
 ## 14 Heavy-duty pickup (assumed)    55   &lt;NA&gt;                                                   600    300</code></pre>
 </div>
-<div id="hood-heights" class="section level2">
-<h2>9. Hood heights</h2>
+<div id="hood-heights" class="section level1">
+<h1>Hood heights</h1>
 <p><code>hood_file</code> has hood heights for 195 of the 200 most
 common nameplates in DC’s 2018–25 registrations, measured from
 carsized.com side photos scaled to each model’s published height. Each
 nameplate is measured once, from the generation covering its median DC
-model year. The DMV records are matched to them with the same name
-cleaning as the earlier make-model analysis
-(<code>nameplate_harmonization.csv</code>).</p>
+model year. The DMV records are matched to them using the crosswalk
+called <code>nameplate_harmonization.csv</code>.</p>
 <p>Each 2025 vehicle then gets a height in this order:</p>
 <ul>
 <li><strong>Measured</strong>: its nameplate was measured.</li>
@@ -877,9 +502,10 @@ cleaning as the earlier make-model analysis
 (an M340i takes the 3 Series; a Lexus TX the Highlander), listed in
 <code>nameplate_harmonization_extra.csv</code>.</li>
 <li><strong>Imputed</strong>: the weighted median measured height of
-2025 vehicles of the same type. The type is the Part 2 segment if the
-vehicle is in <code>vehicle_lengths.csv</code>, and otherwise its body
-type from <code>body_type_lookup.csv</code> or
+2025 vehicles of the same type. The type is the vehicle’s segment in
+<code>vehicle_lengths.csv</code> if it is listed there (that file covers
+nameplates longer than a Camry), and otherwise its body type from
+<code>body_type_lookup.csv</code> or
 <code>body_type_lookup_extra.csv</code>. Vehicles with no type get the
 median for measured vehicles that are not in the length table, i.e. no
 longer than a Camry.</li>
@@ -896,6 +522,25 @@ table shows the result if every height, including the Escalade’s, were
 1.7 in. lower.</p>
 <pre class="r"><code>read_norm &lt;- function(f) read_csv(f, show_col_types = FALSE) |&gt; mutate(across(everything(), norm))
 
+# Weighted quantile: smallest x with at least share p of the weight at or below it
+wquantile &lt;- function(x, w, p) { o &lt;- order(x); x[o][which(cumsum(w[o]) &gt;= p * sum(w))[1]] }
+
+# Vehicle types (segments) for nameplates longer than a Camry. Each `pattern` is a regular
+# expression for the DMV `make_model` field; it also catches older six-letter truncations.
+lengths &lt;- read_csv(len_file, show_col_types = FALSE)
+lk &lt;- lengths |&gt;
+  mutate(make_model = map(pattern, \(p) str_subset(unique(dmv$make_model), p))) |&gt;
+  unnest(make_model)
+stopifnot(all(lengths$pattern %in% lk$pattern),
+          !anyDuplicated(distinct(lk, pattern, make_model)$make_model))
+
+seg_lookup &lt;- dmv |&gt;
+  distinct(make_model, model_year) |&gt;
+  inner_join(distinct(lk, make_model, my_from, my_to, segment),
+             by = join_by(make_model, between(model_year, my_from, my_to))) |&gt;
+  distinct(make_model, model_year, len_segment = segment)
+stopifnot(!anyDuplicated(select(seg_lookup, make_model, model_year)))
+
 harm_extra &lt;- read_norm(&quot;nameplate_harmonization_extra.csv&quot;)
 harm   &lt;- bind_rows(read_norm(&quot;nameplate_harmonization.csv&quot;), harm_extra) |&gt;
   distinct(make_model, .keep_all = TRUE)
@@ -907,10 +552,6 @@ bodies &lt;- bind_rows(read_csv(&quot;body_type_lookup.csv&quot;, show_col_types
 # One row per nameplate, and every borrowed height points at a measured nameplate
 stopifnot(!anyDuplicated(hood$nameplate),
           all(harm_extra$nameplate %in% hood$nameplate[!is.na(hood$hood_in)]))
-
-# Part 2 segments (one per make_model and model year) for vehicles longer than a Camry
-seg_lookup &lt;- fee_rows(dmv) |&gt; distinct(make_model, model_year, len_segment = segment)
-stopifnot(!anyDuplicated(select(seg_lookup, make_model, model_year)))
 
 body_to_type &lt;- c(Car = &quot;Car&quot;, SUV = &quot;Other SUV/crossover&quot;, Pickup = &quot;Midsize pickup&quot;,
                   `Van/minivan` = &quot;Minivan&quot;)
@@ -953,8 +594,7 @@ hood_rows &lt;- function(data = new25, cap = Inf, exempt = character(0), unmeasu
            height = case_when(source %in% c(&quot;measured&quot;, &quot;borrowed&quot;) ~ hood_in,
                               source == &quot;assumed&quot;                   ~ H_hd_pickup,
                               source == &quot;imputed&quot;                   ~ coalesce(type_in, short_in)),
-           fee    = if_else(source == &quot;no hood&quot;, 0, hood_fee(height, cap, bottom, top)),
-           share  = 1)                                      # so Part 2&#39;s helpers work unchanged
+           fee    = if_else(source == &quot;no hood&quot;, 0, hood_fee(height, cap, bottom, top)))
   known &lt;- r$source %in% c(&quot;measured&quot;, &quot;borrowed&quot;)
   paid  &lt;- known &amp; !r$segment %in% exempt
   if (unmeasured == &quot;zero&quot;)    r$fee[!known] &lt;- 0
@@ -985,9 +625,34 @@ hood_rows() |&gt; count(source, wt = n) |&gt; mutate(pct = round(100 * n / sum(n
 ## 7 Van                    47.9
 ## 8 Full-size pickup       49.6</code></pre>
 </div>
-<div id="revenue-1" class="section level2">
-<h2>10. Revenue</h2>
-<pre class="r"><code>hres &lt;- bind_rows(
+<div id="revenue" class="section level1">
+<h1>Revenue</h1>
+<p>Revenue scales the average surcharge among 2025 new registrations up
+to the 288,880 vehicles in the taxable fleet (section 1), assuming the
+fleet’s hood-height mix matches the 2025 registrants’. The year-by-year
+table below checks that assumption.</p>
+<p><strong>Commercial vehicles.</strong> The DMV file doesn’t say which
+vehicles carry commercial plates, so the “commercial exempt” rows exempt
+commercial-type vehicles instead: the types listed in
+<code>commercial_types</code>. By default that is full-size vans
+(Transit, ProMaster, Express/Savana, E-Series, Sprinter, Metris, NV) and
+heavy-duty pickups (F-250/350/450, Ram 2500/3500). This exempts some
+personal vans and misses business-owned F-150s and Silverados. Most
+heavy trucks and buses are already out of the analysis: the DMV puts
+them in its “All Others” weight class, which is left out.</p>
+<pre class="r"><code>summarise_fees &lt;- function(r, data = new25) {
+  r |&gt; summarise(pct_charged     = 100 * sum(n * (fee &gt; 0)) / sum(data$n),
+                 fee_if_charged  = sum(n * fee) / sum(n * (fee &gt; 0)),
+                 fee_per_car     = sum(n * fee) / sum(data$n),
+                 rev_2025_cars_M = sum(n * fee) / 1e6,
+                 rev_fleet_M     = fee_per_car * stock / 1e6)
+}
+payer_q &lt;- function(r) {
+  r0 &lt;- filter(r, fee &gt; 0)
+  sapply(c(p50 = 0.5, p75 = 0.75, p90 = 0.9), \(p) round(wquantile(r0$fee, r0$n, p)))
+}
+
+hres &lt;- bind_rows(
   &quot;All vehicles, uncapped&quot;      = summarise_fees(hood_rows()),
   &quot;All vehicles, capped&quot;        = summarise_fees(hood_rows(cap = hood_fee_cap)),
   &quot;Commercial exempt, uncapped&quot; = summarise_fees(hood_rows(exempt = commercial_types)),
@@ -1008,13 +673,19 @@ percentile $279), and the average payer $139. Fleet-wide, the surcharge
 raises about <strong>$22.6 million a year uncapped, or $21.4 million
 with a $300 cap</strong>. Exempting commercial-type vehicles brings that
 to $21.5 million uncapped, or $20.6 million capped.</p>
-</div>
-<div id="who-pays-1" class="section level2">
+<div id="who-pays" class="section level2">
 <h2>Who pays</h2>
-<p>Vehicles charged and revenue by type, scaled to the full fleet.
+<p>The table below shows revenue estimates by vehicle type.
 <code>pct_measured</code> is the share of each type’s vehicles with a
-measured or borrowed height.</p>
-<pre class="r"><code>hr &lt;- hood_rows()
+measured or borrowed height; <code>commercial</code> marks the types
+exempted in the “commercial exempt” rows.</p>
+<pre class="r"><code>by_segment &lt;- function(r) {
+  r |&gt; group_by(segment) |&gt;
+    summarise(cars_charged = sum(n * (fee &gt; 0)) / sum(new25$n) * stock,
+              revenue_M    = sum(n * fee) / sum(new25$n) * stock / 1e6)
+}
+
+hr &lt;- hood_rows()
 left_join(by_segment(hr),
           by_segment(hood_rows(cap = hood_fee_cap)) |&gt; select(segment, revenue_capped_M = revenue_M),
           by = &quot;segment&quot;) |&gt;
@@ -1039,22 +710,20 @@ left_join(by_segment(hr),
 ## 8 Unclassified                5999      0.11             0.11            0               18 FALSE     
 ## 9 Heavy-duty pickup            130      0.08             0.04            0              600 TRUE</code></pre>
 </div>
-<div id="sensitivity-2" class="section level2">
+<div id="sensitivity" class="section level2">
 <h2>Sensitivity</h2>
-<p>Fleet revenue in $ millions. The starting height matters most: moving
-it by an inch shifts the fee of every vehicle above it by about $30.</p>
 <pre class="r"><code>run_hood &lt;- function(...) {
   r &lt;- hood_rows(...)
   round(sum(r$n * r$fee) / sum(new25$n) * stock / 1e6, 2)
 }
 
-hood_variants &lt;- list(&quot;Central&quot;                                   = list(),
-                      &quot;Unmeasured vehicles pay $0&quot;                = list(unmeasured = &quot;zero&quot;),
-                      &quot;Unmeasured vehicles pay the average&quot;       = list(unmeasured = &quot;average&quot;),
-                      &quot;Fee starts 1 in. lower&quot;                    = list(bottom = H_low - 1),
-                      &quot;Fee starts 1 in. higher&quot;                   = list(bottom = H_low + 1),
+hood_variants &lt;- list(&quot;Central&quot;                                          = list(),
+                      &quot;Unmeasured vehicles pay $0&quot;                       = list(unmeasured = &quot;zero&quot;),
+                      &quot;Unmeasured vehicles pay the average&quot;              = list(unmeasured = &quot;average&quot;),
+                      &quot;Fee starts 1 in. lower&quot;                           = list(bottom = H_low - 1),
+                      &quot;Fee starts 1 in. higher&quot;                          = list(bottom = H_low + 1),
                       &quot;All heights 1.7 in. lower (dimensions.com scale)&quot; = list(bottom = H_low + 1.7),
-                      &quot;Escalade ESV anchor 47.8 in. (GMC Yukon)&quot;  = list(top = 47.8))
+                      &quot;Escalade ESV anchor 47.8 in. (GMC Yukon)&quot;         = list(top = 47.8))
 
 hood_sens &lt;- imap(hood_variants, \(args, name) tibble(
   variant                = name,
@@ -1075,11 +744,11 @@ hood_sens</code></pre>
 ## 6 All heights 1.7 in. lower (dimensions.com s…      17.89    16.39                  16.77                15.58
 ## 7 Escalade ESV anchor 47.8 in. (GMC Yukon)          17.66    17.48                  16.83                16.67</code></pre>
 </div>
-<div id="is-2025-a-typical-year-1" class="section level2">
-<h2>Is 2025 a typical year?</h2>
-<p>Average surcharge per newly registered vehicle by registration year.
-<code>pct_measured</code> falls in earlier years because their files
-abbreviate more model names.</p>
+<div id="was-2025-a-typical-year" class="section level2">
+<h2>Was 2025 a typical year?</h2>
+<p>The table below shows the average tax per newly registered vehicle by
+registration year (<code>pct_measured</code> falls in earlier years
+because their files abbreviate more model names).</p>
 <pre class="r"><code>map(2019:2025, \(yr) {
   d  &lt;- filter(dmv, year == yr)
   r  &lt;- hood_rows(d)
@@ -1102,7 +771,7 @@ abbreviate more model names.</p>
 ## 6  2024     75     70.6         87.5
 ## 7  2025     78.3   73.9         87.1</code></pre>
 </div>
-<div id="caveats-1" class="section level2">
+<div id="caveats" class="section level2">
 <h2>Caveats</h2>
 <ul>
 <li><strong>One generation per nameplate.</strong> Each nameplate’s
@@ -1116,98 +785,21 @@ sensitivity row using the Yukon’s height). The Jeep Wrangler uses the
 the two sources.</li>
 <li><strong>13% of 2025 vehicles have imputed or assumed
 heights.</strong> Charging them nothing would cut uncapped revenue by
-$2.9 million; charging them the measured vehicles’ average fee instead
-of imputing changes it by $0 million.</li>
+$2.9 million.</li>
 <li><strong>Vans are probably overstated.</strong> Every full-size van
 gets the Chevrolet Express’s 47.9 in. The Transit, ProMaster and
 Sprinter weren’t measured, and their short, sloped noses probably sit
 lower. The commercial-exempt rows remove them.</li>
-<li>The estimate is static and the commercial exemption is a proxy, as
-in Part 2.</li>
+<li><strong>Static.</strong> The estimate ignores any shift toward
+lower-hooded vehicles.</li>
+<li><strong>“Commercial” is a proxy</strong> based on vehicle type, not
+registration type (see section 4).</li>
 </ul>
 </div>
-</div>
-<div id="out-of-state-registration-and-the-totals" class="section level1">
-<h1>11. Out-of-state registration and the totals</h1>
-<p>Every result above taxes the 288,880 vehicles in the taxable fleet
-(section 2). The table below holds each tax’s average per vehicle fixed
-and changes only how many vehicles pay. In $ millions:</p>
-<ul>
-<li><strong>DC registrations today</strong>: the central estimate (with
-<code>enforce</code> = 0).</li>
-<li><strong>Plus every household vehicle on out-of-state
-plates</strong>: the ceiling if enforcement moved all of them onto DC
-plates, at the ANC 1C rate (<code>oos_share</code>).</li>
-<li><strong>Residential registrations only</strong>: a floor, as if
-vehicles registered to businesses and other non-residential addresses
-were exempt or had left.</li>
-<li><strong>Household vehicles in the ACS</strong>: the count earlier
-versions of this note used.</li>
-</ul>
-<pre class="r"><code>per_vehicle &lt;- c(value_M         = sum(dmv$still_here * dmv$tax) / 1e6,
-                 length_M        = res$rev_fleet_M[1],
-                 length_capped_M = res$rev_fleet_M[2],
-                 hood_M          = hres$rev_fleet_M[1],
-                 hood_capped_M   = hres$rev_fleet_M[2]) / stock
-
-fleets &lt;- c(&quot;DC registrations today&quot;                        = stock_now,
-            &quot;Plus every household vehicle on out-of-state plates&quot; = stock_now + oos_vehicles,
-            &quot;Residential registrations only&quot;                = dmv_residential * kept_share,
-            &quot;Household vehicles in the ACS&quot;                 = acs_vehicles)
-
-tibble(fleet = names(fleets), vehicles = round(fleets)) |&gt;
-  bind_cols(as_tibble(round(outer(fleets, per_vehicle), 1)))</code></pre>
-<pre><code>## # A tibble: 4 × 7
-##   fleet                                         vehicles value_M length_M length_capped_M hood_M hood_capped_M
-##   &lt;chr&gt;                                            &lt;dbl&gt;   &lt;dbl&gt;    &lt;dbl&gt;           &lt;dbl&gt;  &lt;dbl&gt;         &lt;dbl&gt;
-## 1 DC registrations today                          288880    22.2      5.3             5     22.6          21.4
-## 2 Plus every household vehicle on out-of-state…   374240    28.8      6.9             6.5   29.3          27.7
-## 3 Residential registrations only                  114500     8.8      2.1             2      9             8.5
-## 4 Household vehicles in the ACS                   279262    21.5      5.1             4.9   21.9          20.7</code></pre>
-<p>Two cautions:</p>
-<ul>
-<li><strong>The out-of-state share is uncertain.</strong> The ANC 1C
-rate (31%) is one neighborhood. The same comparison citywide (118,907
-residential registrations against 279,262 household vehicles) gives 57%,
-but that overstates it to the extent household vehicles are registered
-to a business or a non-residential address.</li>
-<li><strong>New DC-only taxes add to the pull toward out-of-state
-plates</strong>, and the pull is strongest for the vehicles that would
-pay the most. If owners of a tenth of the tax base moved their vehicles
-onto other states’ plates, revenue would fall by at least a tenth, and
-by more if they are the owners of the costliest, longest or tallest
-vehicles.</li>
-</ul>
 </div>
 <div id="checks" class="section level1">
 <h1>Checks</h1>
-<pre class="r"><code># 1. The lognormal formula matches a simulation
-set.seed(1)
-mu  &lt;- c(30000, 50000, 90000)
-sim &lt;- sapply(mu, \(m) mean(pmax(rlnorm(1e6, log(m) - spread^2 / 2, spread) - threshold, 0)))
-round(rbind(formula = expected_excess(mu), simulation = sim))</code></pre>
-<pre><code>##            [,1]  [,2]  [,3]
-## formula     929 11767 50019
-## simulation  929 11770 50019</code></pre>
-<pre class="r"><code># 2. Honda and BMW motorcycles are valued as if they were cars in Part 1
-bikes &lt;- str_detect(coalesce(dmv$make_model, &quot;&quot;), bike_pattern)   # pattern defined in section 9
-c(bikes_still_registered = round(sum(dmv$still_here[bikes])),
-  tax_M = round(sum(dmv$still_here[bikes] * dmv$tax[bikes]) / 1e6, 2),
-  pct_of_revenue = round(100 * sum(dmv$still_here[bikes] * dmv$tax[bikes]) / sum(dmv$still_here * dmv$tax), 1))</code></pre>
-<pre><code>## bikes_still_registered                  tax_M         pct_of_revenue 
-##                 940.00                   0.05                   0.20</code></pre>
-<pre class="r"><code># 3. Share of the 2025 length revenue that rests on lengths checked against
-#    manufacturer, dealer or KBB spec pages (&quot;web&quot;) vs. the autoevolution dataset or approximations
-r &lt;- fee_rows()
-r |&gt; group_by(verified) |&gt;
-  summarise(pct_of_uncapped_revenue = round(100 * sum(n * share * fee) / sum(r$n * r$share * r$fee), 1))</code></pre>
-<pre><code>## # A tibble: 3 × 2
-##   verified      pct_of_uncapped_revenue
-##   &lt;chr&gt;                           &lt;dbl&gt;
-## 1 approx                           19.9
-## 2 autoevolution                    19  
-## 3 web                              61.1</code></pre>
-<pre class="r"><code># 4. Share of the 2025 hood revenue by where the height comes from
+<pre class="r"><code># Share of the 2025 hood revenue by where the height comes from
 hr |&gt; group_by(source) |&gt;
   summarise(pct_of_vehicles         = round(100 * sum(n) / sum(hr$n), 1),
             pct_of_uncapped_revenue = round(100 * sum(n * fee) / sum(hr$n * hr$fee), 1))</code></pre>
@@ -1223,40 +815,21 @@ hr |&gt; group_by(source) |&gt;
 <div id="sources" class="section level1">
 <h1>Sources</h1>
 <ul>
-<li><p>Fleet: ACS 2020-24, table B25046 (vehicles available to
-households); DC DMV registered vehicles, <a href="https://oca.dc.gov/sites/default/files/dc/sites/oca/FY25%20PAR%20-%20DMV.pdf">FY2025
+<li>Fleet: ACS 2020-24, table B25046 (vehicles available to households);
+DC DMV registered vehicles, <a href="https://oca.dc.gov/sites/default/files/dc/sites/oca/FY25%20PAR%20-%20DMV.pdf">FY2025
 performance report</a> (300,000; <a href="https://beta.dc.gov/services/vehicle-registration">other DMV
 pages</a> say 310,000); residential registrations and the ANC 1C count,
-DMV FOIA response, January 2026.</p></li>
-<li><p>Prices: <a href="https://www.coxautoinc.com/wp-content/uploads/2026/11/October-2026-Kelley-Blue-Book-Average-Transaction-Price-tables.pdf">KBB
-average transaction prices, October 2026</a>; <a href="https://www.kbb.com/car-depreciation">KBB depreciation
-rates</a>.</p></li>
-<li><p>Anchor lengths: <a href="https://www.kbb.com/toyota/camry/2025/specs">2025 Camry, 193.5 in.
-(KBB)</a>; <a href="https://www.kbb.com/cadillac/escalade-esv/2025/specs">2025
-Escalade ESV, 227 in. (KBB)</a>.</p></li>
-<li><p>Main pickups and vans: <a href="https://media.ford.com/content/dam/fordmedia/North%20America/US/product/2024/f150/2024%20Ford%20F-150%20Tech%20Specs.pdf">Ford
-F-150 spec sheet</a>; <a href="https://www.fromtheroad.ford.com/content/dam/fordmediasite/us/en/library/2025/specs/2025%20Ford%20Transit%20Technical%20Specifications.pdf">Ford
-Transit spec sheet</a>; <a href="https://chevrolet.com/commercial/express/vans">Chevrolet
-Express</a>; <a href="https://www.kbb.com/ram/promaster/2020/specs/">Ram
-ProMaster (KBB)</a>; <a href="https://gmauthority.com/blog/2026/10/2027-chevy-silverado-1500-vs-2026-silverado-1500-exterior-dimensions-compared/">Silverado
-(GM Authority)</a>; <a href="https://www.glendaledodgecalifornia.com/research-ram-1500-cabs-boxes.html">Ram
-1500</a>; <a href="https://pickuptrucktalk.com/2021/10/is-the-2022-toyota-tundra-smaller-a-spec-by-spec-comparison/">Tundra</a>;
-<a href="https://www.mercedesbenzofwarwick.com/2024-mercedes-benz-sprinter-dimensions/">Sprinter</a>;
-<a href="https://vandimensions.com/database/ford/e-series-2008">E-Series</a>.</p></li>
-<li><p>Large SUVs and minivans: <a href="https://www.automotive-fleet.com/news/chevrolet-refreshes-2021-tahoe-and-suburban-suvs">Tahoe
-and Suburban</a>; <a href="https://gmauthority.com/blog/gm/cadillac/escalade/escalade-esv/">Escalade
-generations (GM Authority)</a>; <a href="https://www.truedelta.com/GMC-Yukon/specs-103-2021">Yukon</a>; <a href="https://www.fromtheroad.ford.com/content/dam/fordmediasite/us/en/library/2025/specs/2025-Ford-Expedition-Technical-Specs.pdf">Expedition
-spec sheet</a>; <a href="https://www.kbb.com/compare-cars/results/van-minivan">minivans
-(KBB)</a>.</p></li>
-<li><p>Other lengths: the <a href="https://github.com/ilyasozkurt/automobile-models-and-specs">autoevolution
-specs dataset</a> where it has the U.S. model; the rest are marked
-“approx” in the CSV.</p></li>
-<li><p>Hood heights: measured from <a href="https://www.carsized.com">carsized.com</a> side photos (pages
+DMV FOIA response, January 2026.</li>
+<li>Vehicle types: segments from <code>vehicle_lengths.csv</code>
+(nameplates longer than a Camry) and body types from
+<code>body_type_lookup.csv</code> /
+<code>body_type_lookup_extra.csv</code>.</li>
+<li>Hood heights: measured from <a href="https://www.carsized.com">carsized.com</a> side photos (pages
 listed in <code>hood_file</code>), cross-checked against <a href="https://www.dimensions.com">dimensions.com</a> drawings for 32
 models. Pedestrian risk: <a href="https://www.iihs.org/news/detail/vehicles-with-higher-more-vertical-front-ends-pose-greater-risk-to-pedestrians">IIHS
 (2023)</a>. Heavy-duty pickups: <a href="https://www.consumerreports.org/cars/car-safety/the-hidden-dangers-of-big-trucks-a9662450602/">Consumer
 Reports</a> measured the front edge of some heavy-duty hoods, such as
-the Ford F-250’s, at 55 in. or more.</p></li>
+the Ford F-250’s, at 55 in. or more.</li>
 </ul>
 </div>
 

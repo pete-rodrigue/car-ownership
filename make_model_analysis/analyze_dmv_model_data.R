@@ -11,10 +11,10 @@ foia_path  <- file.path(root_path, "FOIA R013826-090926 Responsive Document.xlsx
 codes_path <- file.path(root_path, "Vehicle Model Codes.xlsx")
 src <- "Source: FOIA of DC Department of Motor Vehicles."
 
-# One normalizer for everything: squish whitespace, uppercase, drop hyphens
+# Clean up text by removing extra spaces, uppercasing, dropping hyphens
 norm <- function(x) str_to_upper(str_remove_all(str_squish(x), "-"))
 
-# ---- DMV counts: one tab per year, pivot layout with blank "same as above" cells
+# Load and clean the DMV counts data:
 read_year <- function(sheet) {
   x <- read_excel(foia_path, sheet = sheet, skip = 2, col_types = "text",
                   .name_repair = "minimal")[, 1:6]
@@ -30,13 +30,13 @@ read_year <- function(sheet) {
 
 dmv <- map_dfr(excel_sheets(foia_path), read_year)
 
-# ---- Model code lookup (drop junk code "0" and duplicate spellings)
+# Model code lookup (drop junk code "0" and duplicate spellings)
 codes <- read_excel(codes_path, col_types = "text") |>
   transmute(model_cd = str_trim(VEH_MODEL_CD), model_desc = VEH_MODEL_DESC) |>
   filter(!is.na(model_cd), model_cd != "0") |>
   distinct(model_cd, .keep_all = TRUE)
 
-# ---- Fixes for truncated 2015-17 text codes (write them however; norm() handles hyphens/case)
+# Fixes for truncated 2015-17 text codes
 fixes <- tribble(
   ~make,           ~raw,     ~fixed,
   "TOYOTA",        "COROLL", "COROLLA",
@@ -57,7 +57,7 @@ fixes <- tribble(
   mutate(across(everything(), norm)) |>
   distinct(make, raw, .keep_all = TRUE)
 
-# ---- Merge, normalize, apply fixes, collapse
+# Merge, normalize, apply fixes, and collapse
 dmv_clean <- dmv |>
   left_join(codes, by = "model_cd", relationship = "many-to-one") |>
   mutate(
@@ -78,7 +78,7 @@ dmv_clean <- dmv |>
          make_model = str_c(make_clean, " ", model_desc)) |>    # NA stays NA (paste() gives "X NA")
   count(year, weight_class, make_clean, model_desc, make_model, model_year, wt = n)
 
-# ---- Checks
+# Check we did everything correctly
 dmv_clean |> count(year, wt = n)                                 # should match each tab's Grand Total
 dmv_clean |> summarise(pct_decoded = sum(n[!is.na(model_desc)]) / sum(n), .by = year)
 
@@ -97,6 +97,8 @@ top_10_mod    <- dmv_clean |> filter(year == 2025) |>
 
 
 
+
+# Make our tables and charts!
 
 
 totals <- dmv_clean |>
@@ -166,9 +168,9 @@ dmv_clean |>
 
 
 
-write.csv(x = dmv_clean, 
-          file = "dmv_data_cleaned.csv", 
-          row.names = F)
+# write.csv(x = dmv_clean, 
+#           file = "dmv_data_cleaned.csv", 
+#           row.names = F)
 
 
 
@@ -196,7 +198,7 @@ plot_df <- plot_df |>
   mutate(panel = factor(make_model, levels = rank_order,
                         labels = paste0(seq_along(rank_order), ". ", str_to_title(rank_order))))
 
-bg <- plot_df |> select(-panel)   # no facet column -> drawn in every panel
+bg <- plot_df |> select(-panel)   
 
 ggplot(plot_df, aes(year, n)) +
   geom_line(data = bg, aes(group = make_model), colour = "grey88", linewidth = 0.5) +
@@ -287,9 +289,9 @@ ggplot(plot_df, aes(year, n)) +
 
 
 
-## LOAD VEHICLE WEIGHT DATA (v2)
+## LOAD VEHICLE WEIGHT DATA 
 
-weights_path <- file.path(root_path, "dc_vehicle_weights_epa_v2.xlsx")
+weights_path <- file.path(root_path, "dc_vehicle_weights_epa.xlsx")
 
 # One row per DMV make + model + model year
 wts <- read_excel(weights_path, sheet = "Recommended_Weights") |>
@@ -300,7 +302,7 @@ wts <- read_excel(weights_path, sheet = "Recommended_Weights") |>
             wt_source  = Source) |>
   distinct(make_clean, model_desc, model_year, .keep_all = TRUE)
 
-# EV flag lives at the make-model level
+# EV flags
 ev_flag <- read_excel(weights_path, sheet = "Model_Summary") |>
   transmute(make_clean = norm(`Make (DMV)`),
             model_desc = norm(`Model (DMV)`),
@@ -321,7 +323,7 @@ dmv_w |>
             .by = year) |>
   arrange(year)
 
-# Biggest unmatched models (look for spelling/normalization mismatches)
+# Biggest unmatched models 
 dmv_w |>
   filter(weight_class != "All Others", year >= 2018, is.na(curb_lb)) |>
   count(make_clean, model_desc, wt = n, sort = TRUE) |>
@@ -398,7 +400,7 @@ growth <- shares |>
   mutate(share_chg_pp = (share_end - share_start) * 100,     # percentage-point change in share
          ratio        = (n_end + 10) / (n_start + 10))       # +10 so brand-new models aren't Inf
 
-# Two rankings: biggest absolute gain in share vs. fastest relative growth (min. volume filter)
+# Two rankings: biggest absolute gain in share vs. fastest relative growth
 top_abs <- growth |> slice_max(share_chg_pp, n = 15)
 top_rel <- growth |> filter(n_end >= 200) |> slice_max(ratio, n = 15)
 
@@ -436,7 +438,7 @@ top_rel |>
 
 
 
-yrs  <- 2018:2025                                   # first fully numeric-coded year onward
+yrs  <- 2018:2025                                  
 pass <- c("Class I", "Class II", "Class III")       # cars + light trucks
 
 base <- dmv_clean |> filter(year %in% yrs, weight_class %in% pass)
@@ -498,9 +500,8 @@ nice <- function(x) str_to_title(x) |>
 
 
 
-# =====================================================================
-# 1. Rank climbers: 2018-19 vs 2024-25, among the 2024-25 top 50
-# =====================================================================
+
+# Rank climbers: 2018-19 vs 2024-25, among the 2024-25 top 50
 dec <- dmv_b |> filter(!is.na(model_desc), year >= 2018)
 
 per <- function(yrs) dec |>
@@ -559,9 +560,7 @@ p_rank <- ggplot(cl_long, aes(x, rank, group = nameplate)) +
 p_rank
 
 
-# =====================================================================
-# 2. SUVs vs cars: counts and shares, 2018-2025
-# =====================================================================
+# SUVs vs cars: counts and shares, 2018-2025
 body_lab <- c(SUV = "SUVs & crossovers", Car = "Cars\n(sedans, hatchbacks, coupes)",
               Pickup = "Pickups", `Van/minivan` = "Vans & minivans")
 
@@ -656,7 +655,7 @@ p_body
 
 
 
-## PLOT: average curb weight of brand-new vehicles
+## plot average curb weight of brand-new vehicles
 
 to_plot <- dmv_w |>
   filter(year >= 2018, model_year >= year,
@@ -689,6 +688,7 @@ a <- ggplot(to_plot, aes(x = year, y = avg_curb_lb)) +
         panel.grid.minor.x = element_blank())
 
 
+a
 
 
 
@@ -696,14 +696,13 @@ a <- ggplot(to_plot, aes(x = year, y = avg_curb_lb)) +
 
 
 
-
-# Weighted median (midpoint interpolation, same method as my charts)
+# Weighted median 
 wmed <- function(x, w) {
   o <- order(x); x <- x[o]; w <- w[o]
   approx((cumsum(w) - w / 2) / sum(w), x, xout = 0.5, ties = "ordered")$y
 }
 
-hood <- read_excel(file.path(root_path, "hood_heights_v4.xlsx"), sheet = "Hood_heights") |>
+hood <- read_excel(file.path(root_path, "hood_heights.xlsx"), sheet = "Hood_heights") |>
   select(rank = 1, make_model = 2, hood_in = 4) |>
   filter(!is.na(rank), !is.na(hood_in)) |>              # drops unmeasured and summary rows
   mutate(key = recode(norm(make_model),
