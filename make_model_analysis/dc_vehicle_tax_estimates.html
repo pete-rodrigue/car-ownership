@@ -673,43 +673,13 @@ percentile $279), and the average payer $139. Fleet-wide, the surcharge
 raises about <strong>$22.6 million a year uncapped, or $21.4 million
 with a $300 cap</strong>. Exempting commercial-type vehicles brings that
 to $21.5 million uncapped, or $20.6 million capped.</p>
-<div id="who-pays" class="section level2">
-<h2>Who pays</h2>
-<p>The table below shows revenue estimates by vehicle type.
-<code>pct_measured</code> is the share of each type’s vehicles with a
-measured or borrowed height; <code>commercial</code> marks the types
-exempted in the “commercial exempt” rows.</p>
 <pre class="r"><code>by_segment &lt;- function(r) {
   r |&gt; group_by(segment) |&gt;
     summarise(cars_charged = sum(n * (fee &gt; 0)) / sum(new25$n) * stock,
               revenue_M    = sum(n * fee) / sum(new25$n) * stock / 1e6)
 }
 
-hr &lt;- hood_rows()
-left_join(by_segment(hr),
-          by_segment(hood_rows(cap = hood_fee_cap)) |&gt; select(segment, revenue_capped_M = revenue_M),
-          by = &quot;segment&quot;) |&gt;
-  left_join(hr |&gt; summarise(pct_measured = 100 * sum(n[source %in% c(&quot;measured&quot;, &quot;borrowed&quot;)]) / sum(n),
-                            .by = segment), by = &quot;segment&quot;) |&gt;
-  filter(cars_charged &gt; 0) |&gt;
-  mutate(avg_fee_uncapped = 1e6 * revenue_M / cars_charged,
-         commercial       = segment %in% commercial_types) |&gt;
-  arrange(desc(revenue_M)) |&gt;
-  mutate(across(c(cars_charged, avg_fee_uncapped, pct_measured), round),
-         across(starts_with(&quot;revenue&quot;), \(x) round(x, 2)))</code></pre>
-<pre><code>## # A tibble: 9 × 7
-##   segment             cars_charged revenue_M revenue_capped_M pct_measured avg_fee_uncapped commercial
-##   &lt;chr&gt;                      &lt;dbl&gt;     &lt;dbl&gt;            &lt;dbl&gt;        &lt;dbl&gt;            &lt;dbl&gt; &lt;lgl&gt;     
-## 1 Other SUV/crossover       134498     16.8             16.54           92              125 FALSE     
-## 2 Full-size pickup            4095      1.71             1.23           89              417 FALSE     
-## 3 Full-size SUV               3375      1.19             1.01           84              352 FALSE     
-## 4 Midsize pickup              3862      1.01             0.95           85              261 FALSE     
-## 5 Van                         2564      0.99             0.77           15              387 TRUE      
-## 6 Minivan                     6832      0.61             0.61           88               89 FALSE     
-## 7 Car                         1736      0.11             0.11           88               66 FALSE     
-## 8 Unclassified                5999      0.11             0.11            0               18 FALSE     
-## 9 Heavy-duty pickup            130      0.08             0.04            0              600 TRUE</code></pre>
-</div>
+hr &lt;- hood_rows()</code></pre>
 <div id="sensitivity" class="section level2">
 <h2>Sensitivity</h2>
 <pre class="r"><code>run_hood &lt;- function(...) {

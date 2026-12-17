@@ -237,9 +237,6 @@ hood_q <- payer_q(hood_rows())
 
 About `r round(hres$pct_charged[1])`% of vehicles have a hood higher than `r H_low` in. and pay something. The median payer owes \$`r hood_q["p50"]` a year (75th percentile \$`r hood_q["p75"]`, 90th percentile \$`r hood_q["p90"]`), and the average payer \$`r round(hres$fee_if_charged[1])`. Fleet-wide, the surcharge raises about **\$`r round(hres$rev_fleet_M[1], 1)` million a year uncapped, or \$`r round(hres$rev_fleet_M[2], 1)` million with a \$`r hood_fee_cap` cap**. Exempting commercial-type vehicles brings that to \$`r round(hres$rev_fleet_M[3], 1)` million uncapped, or \$`r round(hres$rev_fleet_M[4], 1)` million capped.
 
-## Who pays
-
-The table below shows revenue estimates by vehicle type. `pct_measured` is the share of each type's vehicles with a measured or borrowed height; `commercial` marks the types exempted in the "commercial exempt" rows.
 
 ```{r hood_segments}
 by_segment <- function(r) {
@@ -249,17 +246,6 @@ by_segment <- function(r) {
 }
 
 hr <- hood_rows()
-left_join(by_segment(hr),
-          by_segment(hood_rows(cap = hood_fee_cap)) |> select(segment, revenue_capped_M = revenue_M),
-          by = "segment") |>
-  left_join(hr |> summarise(pct_measured = 100 * sum(n[source %in% c("measured", "borrowed")]) / sum(n),
-                            .by = segment), by = "segment") |>
-  filter(cars_charged > 0) |>
-  mutate(avg_fee_uncapped = 1e6 * revenue_M / cars_charged,
-         commercial       = segment %in% commercial_types) |>
-  arrange(desc(revenue_M)) |>
-  mutate(across(c(cars_charged, avg_fee_uncapped, pct_measured), round),
-         across(starts_with("revenue"), \(x) round(x, 2)))
 ```
 
 ## Sensitivity
